@@ -246,6 +246,42 @@
   input[type=color]::-webkit-color-swatch-wrapper{ padding:2px; }
   .swatch-row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .preset{ width:26px; height:26px; border-radius:6px; border:1px solid var(--line); }
+
+  /* ---------- Scheme swatches ---------- */
+  .scheme-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  .scheme-card{
+    display:flex; flex-direction:column; align-items:center; gap:6px;
+    background:none; border:1px solid var(--line); border-radius:9px; padding:8px 4px;
+  }
+  .scheme-card.active{ border-color:var(--line-strong); box-shadow:0 0 0 1px var(--line-strong) inset; }
+  .scheme-swatch{ width:100%; height:26px; border-radius:5px; border:1px solid rgba(255,255,255,.08); }
+  .scheme-card .sc-name{ font-size:9px; color:var(--ink-dim); letter-spacing:.02em; text-align:center; line-height:1.2; }
+
+  /* ---------- Half stars ---------- */
+  .stars{ gap:2px; }
+  .star{
+    position:relative; width:22px; height:22px; font-size:20px; line-height:1;
+    color:var(--ink-faint); overflow:hidden; text-align:left; padding:0;
+  }
+  .star .star-fill{
+    position:absolute; top:0; left:0; height:100%; overflow:hidden; white-space:nowrap;
+    color:rgb(var(--ar),var(--ag),var(--ab));
+  }
+  .star .star-base{ position:relative; }
+
+  /* ---------- Browse ---------- */
+  .browse-search{ position:sticky; top:0; background:var(--panel); padding-bottom:8px; z-index:2; }
+  .browse-list{ display:flex; flex-direction:column; gap:2px; }
+  .browse-row{
+    display:flex; align-items:center; gap:10px; padding:9px 8px; border-radius:8px;
+    background:none; border:1px solid transparent; text-align:left; width:100%;
+  }
+  .browse-row:hover{ background:var(--panel-2); border-color:var(--line); }
+  .browse-row .br-spine{ font-family:var(--mono); font-size:11px; color:var(--ink-faint); width:34px; flex:none; }
+  .browse-row .br-dot{ width:9px; height:9px; border-radius:2px; flex:none; }
+  .browse-row .br-title{ flex:1; font-size:13px; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .browse-row .br-year{ font-family:var(--mono); font-size:11px; color:var(--ink-dim); flex:none; }
+  .browse-empty{ color:var(--ink-faint); font-size:12px; text-align:center; padding:20px 0; }
 </style>
 </head>
 <body>
@@ -266,6 +302,7 @@
       <option value="wishlist">Wishlist heatmap</option>
       <option value="decade">Decade lens</option>
     </select>
+    <button class="icon-btn" id="browseBtn">Browse</button>
     <button class="icon-btn" id="statsBtn">Stats</button>
     <button class="icon-btn" id="importBtn">Import CSV</button>
     <button class="icon-btn" id="settingsBtn">Settings</button>
@@ -301,7 +338,7 @@
 
   /* ===================== STORAGE / STATE ===================== */
   var STORE_KEY = "spineWall.v1";
-  var DEFAULT_CONFIG = { maxSpine: 1250, cols: 50, accent: "#F26419" };
+  var DEFAULT_CONFIG = { maxSpine: 1250, cols: 50, accent: "#F26419", bg: "#050507" };
 
   function loadState(){
     try{
@@ -362,6 +399,17 @@
     root.setProperty("--ag", rgb.g);
     root.setProperty("--ab", rgb.b);
   }
+  function applyBg(hex){
+    document.documentElement.style.setProperty("--bg", hex);
+  }
+
+  var COLOR_SCHEMES = [
+    { key:"orange",   name:"Criterion Orange", bg:"#050507", accent:"#F26419" },
+    { key:"cobalt",   name:"Midnight Cobalt",  bg:"#05070c", accent:"#3AA0FF" },
+    { key:"platinum", name:"Noir Platinum",    bg:"#060606", accent:"#C9CDD6" },
+    { key:"crimson",  name:"Cinema Crimson",   bg:"#070505", accent:"#E14953" },
+    { key:"verdant",  name:"Verdant Reel",     bg:"#050705", accent:"#4CC77A" }
+  ];
   function hslToHex(h,s,l){
     s/=100; l/=100;
     var c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2, r=0,g=0,b=0;
@@ -701,7 +749,7 @@
           '<button type="button" class="toggle'+(e.wishlist?" on":"")+'" data-key="wishlist">Wishlist</button>'+
         '</div>'+
       '</div>'+
-      '<div class="field"><label>Rating</label><div class="stars" id="starRow"></div></div>'+
+      '<div class="field"><label>Rating</label><div style="display:flex;align-items:center;gap:10px;"><div class="stars" id="starRow"></div><span class="hint" id="ratingLbl" style="min-width:28px;"></span></div></div>'+
       '<div class="field"><label>Note</label><textarea id="fNote" placeholder="Notes...">'+esc(e.note||"")+'</textarea></div>'+
       '<div class="btn-row"><button class="btn primary full" id="saveBtn">Save</button><button class="btn danger" id="clearBtn">Clear</button></div>';
 
@@ -715,20 +763,27 @@
     });
 
     var starRow = document.getElementById("starRow");
-    var curRating = rating;
+    var ratingLbl = document.getElementById("ratingLbl");
+    var curRating = rating; // 0 - 5 in 0.5 increments
     function renderStars(){
       starRow.innerHTML = "";
       for(var i=1;i<=5;i++){
+        var fillPct = curRating >= i ? 100 : (curRating >= i-0.5 ? 50 : 0);
         var s = document.createElement("button");
         s.type = "button";
-        s.className = "star"+(i<=curRating ? " on":"");
-        s.textContent = "★";
-        s.addEventListener("click", (function(i){ return function(){
-          curRating = (curRating === i) ? 0 : i;
+        s.className = "star";
+        s.innerHTML = '<span class="star-base">☆</span><span class="star-fill" style="width:'+fillPct+'%;">★</span>';
+        s.addEventListener("click", (function(i){ return function(ev){
+          var rect = ev.currentTarget.getBoundingClientRect();
+          var x = ev.clientX - rect.left;
+          var half = x < rect.width/2;
+          var value = half ? i-0.5 : i;
+          curRating = (curRating === value) ? 0 : value;
           renderStars();
         };})(i));
         starRow.appendChild(s);
       }
+      ratingLbl.textContent = curRating ? curRating.toFixed(1)+"★" : "—";
     }
     renderStars();
 
@@ -762,18 +817,25 @@
   function escAttr(s){ return esc(s).replace(/"/g,"&quot;"); }
 
   /* ===================== SETTINGS DRAWER ===================== */
-  var ACCENT_PRESETS = ["#F26419","#3AA0FF","#E4C580","#7ED957","#D64550","#B58BF5"];
-
   function openSettings(){
     openDrawer("Settings");
+    var activeScheme = COLOR_SCHEMES.find(function(s){ return s.accent.toLowerCase()===state.config.accent.toLowerCase() && s.bg.toLowerCase()===state.config.bg.toLowerCase(); });
+    var selectedBg = state.config.bg;
     drawerBody.innerHTML =
       '<div class="field"><label>Max spine number</label><input type="number" id="sMax" value="'+state.config.maxSpine+'" min="1"></div>'+
       '<div class="field"><label>Columns per row</label><input type="number" id="sCols" value="'+state.config.cols+'" min="5" max="100"></div>'+
-      '<div class="field"><label>Accent color</label>'+
-        '<div class="swatch-row">'+
-          '<input type="color" id="sAccent" value="'+state.config.accent+'">'+
-          ACCENT_PRESETS.map(function(c){ return '<button type="button" class="preset" data-c="'+c+'" style="background:'+c+'"></button>'; }).join("")+
+      '<div class="field"><label>Color scheme</label>'+
+        '<div class="scheme-grid">'+
+          COLOR_SCHEMES.map(function(s){
+            var isActive = activeScheme && activeScheme.key===s.key;
+            return '<button type="button" class="scheme-card'+(isActive?" active":"")+'" data-key="'+s.key+'" data-bg="'+s.bg+'" data-accent="'+s.accent+'">'+
+              '<span class="scheme-swatch" style="background:linear-gradient(135deg,'+s.bg+' 50%,'+s.accent+' 50%)"></span>'+
+              '<span class="sc-name">'+s.name+'</span></button>';
+          }).join("")+
         '</div>'+
+      '</div>'+
+      '<div class="field"><label>Fine-tune accent</label>'+
+        '<div class="swatch-row"><input type="color" id="sAccent" value="'+state.config.accent+'"><span class="hint">Overrides the scheme\'s accent only.</span></div>'+
       '</div>'+
       '<div class="btn-row"><button class="btn primary full" id="sSave">Apply</button></div>'+
       '<div class="subhead" style="margin-top:10px;">Backup</div>'+
@@ -783,19 +845,27 @@
       '<div class="subhead" style="margin-top:10px;">Danger zone</div>'+
       '<button class="btn danger full" id="resetBtn">Erase all data</button>';
 
-    Array.prototype.forEach.call(drawerBody.querySelectorAll(".preset"), function(btn){
-      btn.addEventListener("click", function(){ document.getElementById("sAccent").value = btn.dataset.c; });
+    Array.prototype.forEach.call(drawerBody.querySelectorAll(".scheme-card"), function(btn){
+      btn.addEventListener("click", function(){
+        Array.prototype.forEach.call(drawerBody.querySelectorAll(".scheme-card"), function(b){ b.classList.remove("active"); });
+        btn.classList.add("active");
+        selectedBg = btn.dataset.bg;
+        document.getElementById("sAccent").value = btn.dataset.accent;
+      });
     });
 
     document.getElementById("sSave").addEventListener("click", function(){
       var newMax = parseInt(document.getElementById("sMax").value,10) || DEFAULT_CONFIG.maxSpine;
       var newCols = parseInt(document.getElementById("sCols").value,10) || DEFAULT_CONFIG.cols;
       var newAccent = document.getElementById("sAccent").value || DEFAULT_CONFIG.accent;
+      var newBg = selectedBg || DEFAULT_CONFIG.bg;
       state.config.maxSpine = newMax;
       state.config.cols = newCols;
       state.config.accent = newAccent;
+      state.config.bg = newBg;
       saveState();
       applyAccent(newAccent);
+      applyBg(newBg);
       renderGrid();
       updateHeaderCounts();
       closeDrawer();
@@ -828,6 +898,7 @@
             state = { version:1, config: Object.assign({}, DEFAULT_CONFIG, parsed.config||{}), entries: parsed.entries||{} };
             saveState();
             applyAccent(state.config.accent);
+            applyBg(state.config.bg);
             renderGrid();
             updateHeaderCounts();
             closeDrawer();
@@ -844,10 +915,86 @@
         state = { version:1, config: Object.assign({}, DEFAULT_CONFIG), entries:{} };
         saveState();
         applyAccent(state.config.accent);
+        applyBg(state.config.bg);
         renderGrid();
         updateHeaderCounts();
         closeDrawer();
       }
+    });
+  }
+
+  /* ===================== BROWSE / SEARCH ===================== */
+  function statusColor(entry){
+    var s = statusOf(entry);
+    if(s==="owned-watched") return "rgb(var(--ar),var(--ag),var(--ab))";
+    if(s==="watched") return "rgba(var(--ar),var(--ag),var(--ab),.55)";
+    if(s==="owned") return "#3a3a3c";
+    if(s==="wishlist") return "#465264";
+    return "#232323";
+  }
+
+  function browseEntries(query){
+    var q = (query||"").trim().toLowerCase();
+    var list = [];
+    Object.keys(state.entries).forEach(function(k){
+      var spine = parseInt(k,10);
+      var e = state.entries[k];
+      list.push({ spine:spine, e:e });
+    });
+    if(q){
+      list = list.filter(function(item){
+        var t = (item.e.title||"").toLowerCase();
+        var d = (item.e.director||"").toLowerCase();
+        return t.indexOf(q) !== -1 || d.indexOf(q) !== -1 || String(item.spine).indexOf(q) !== -1;
+      });
+    }
+    list.sort(function(a,b){
+      var ta = (a.e.title||"").toLowerCase(), tb = (b.e.title||"").toLowerCase();
+      if(ta && tb) return ta < tb ? -1 : (ta > tb ? 1 : 0);
+      if(ta && !tb) return -1;
+      if(!ta && tb) return 1;
+      return a.spine - b.spine;
+    });
+    return list;
+  }
+
+  function renderBrowseList(query){
+    var listEl = document.getElementById("browseList");
+    var items = browseEntries(query);
+    if(!items.length){
+      listEl.innerHTML = '<div class="browse-empty">No titles match. Try a different search, or add one by tapping a square on the wall.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(function(item){
+      var e = item.e;
+      var label = e.title ? esc(e.title) : ("Spine #"+item.spine+" (untitled)");
+      return '<button type="button" class="browse-row" data-spine="'+item.spine+'">'+
+        '<span class="br-spine">#'+item.spine+'</span>'+
+        '<span class="br-dot" style="background:'+statusColor(e)+'"></span>'+
+        '<span class="br-title">'+label+'</span>'+
+        '<span class="br-year">'+(e.year||"")+'</span>'+
+      '</button>';
+    }).join("");
+    Array.prototype.forEach.call(listEl.querySelectorAll(".browse-row"), function(btn){
+      btn.addEventListener("click", function(){
+        var spine = parseInt(btn.dataset.spine,10);
+        closeDrawer();
+        setTimeout(function(){
+          jumpToSpineSilent(spine);
+          openDetail(spine);
+        }, 220);
+      });
+    });
+  }
+
+  function openBrowse(){
+    openDrawer("Browse");
+    drawerBody.innerHTML =
+      '<div class="browse-search field"><input type="text" id="browseSearch" placeholder="Search by title or director..." autofocus></div>'+
+      '<div class="browse-list" id="browseList"></div>';
+    renderBrowseList("");
+    document.getElementById("browseSearch").addEventListener("input", function(e){
+      renderBrowseList(e.target.value);
     });
   }
 
@@ -1069,10 +1216,11 @@
     wallEl.style.setProperty("--zoom", zoom);
   });
 
+  document.getElementById("browseBtn").addEventListener("click", openBrowse);
+
   document.getElementById("jumpBtn").addEventListener("click", jumpToSpine);
   document.getElementById("jumpInput").addEventListener("keydown", function(e){ if(e.key==="Enter") jumpToSpine(); });
-  function jumpToSpine(){
-    var n = parseInt(document.getElementById("jumpInput").value,10);
+  function jumpToSpineSilent(n){
     if(!n || n<1 || n>state.config.maxSpine) return;
     var el = wallEl.querySelector('.sq[data-spine="'+n+'"]');
     if(el){
@@ -1081,9 +1229,14 @@
       setTimeout(function(){ el.style.outline = ""; }, 1200);
     }
   }
+  function jumpToSpine(){
+    var n = parseInt(document.getElementById("jumpInput").value,10);
+    jumpToSpineSilent(n);
+  }
 
   /* ===================== INIT ===================== */
   applyAccent(state.config.accent);
+  applyBg(state.config.bg);
   renderGrid();
   updateHeaderCounts();
 
@@ -1096,7 +1249,7 @@
   }
 
   // expose for debugging / potential automated tests
-  window.__spineWall = { state: state, computeCounts: computeCounts, longestWatchedRun: longestWatchedRun, largestGaps: largestGaps, parseCSV: parseCSV, decadeBreakdown: decadeBreakdown };
+  window.__spineWall = { state: state, computeCounts: computeCounts, longestWatchedRun: longestWatchedRun, largestGaps: largestGaps, parseCSV: parseCSV, decadeBreakdown: decadeBreakdown, browseEntries: browseEntries, COLOR_SCHEMES: COLOR_SCHEMES };
 })();
 </script>
 </body>
